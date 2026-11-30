@@ -129,7 +129,7 @@ function tiktokBaglan() {
   }
 
   const baglanti = new TikTokLiveConnection(TIKTOK_KULLANICI, {
-    enableExtendedGiftInfo: true,
+    enableExtendedGiftInfo: false,
     signApiKey: SIGN_API_KEY,
   });
 
