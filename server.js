@@ -153,7 +153,7 @@ function tiktokBaglan() {
     const tekElmas = detay.diamondCount ?? data.extendedGiftInfo?.diamond_count ?? 1;
     const adet = data.repeatCount || 1;
     const u = data.user ?? {};
-    const id = u.uniqueId || String(u.userId || 'bilinmeyen');
+        const id = u.uniqueId || u.displayId || u.idStr || String(u.userId || u.id || 'bilinmeyen');
 
     bagisEkle({
       id,
