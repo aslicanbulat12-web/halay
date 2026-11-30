@@ -1,0 +1,17 @@
+{
+  "name": "tiktok-halay",
+  "version": "1.0.0",
+  "description": "TikTok canlı yayında bağış yapanlar halay çeker, en çok bağış yapan halay başı olur",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.21.2",
+    "tiktok-live-connector": "^2.5.0",
+    "ws": "^8.18.0"
+  },
+  "type": "module"
+}
