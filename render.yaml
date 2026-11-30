@@ -5,4 +5,4 @@ services:
     plan: free
     region: frankfurt
     buildCommand: npm install
-    startCommand: node server.js dizininasli
+    startCommand: node server.js isinasliiii
