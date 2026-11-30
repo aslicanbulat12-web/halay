@@ -117,18 +117,6 @@
     100% { opacity: 0; transform: translate(-50%, -60%) scale(1) }
   }
 
-  /* Müzik başlatma butonu (tıklayınca kaybolur) */
-  #muzikBtn {
-    position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%);
-    font: 900 18px var(--font); color: #3a0d1e; cursor: pointer;
-    background: linear-gradient(90deg, #d49b1f, #ffe08a, #d49b1f);
-    border: 0; border-radius: 999px; padding: 14px 26px; white-space: nowrap;
-    box-shadow: 0 0 0 3px rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.5);
-    animation: nabiz 1.4s ease-in-out infinite;
-  }
-  #muzikBtn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-  @keyframes nabiz { 50% { transform: translateX(-50%) scale(1.06); } }
-
   /* Demo kontrol paneli (sadece demo modunda) */
   #panel {
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
@@ -179,7 +167,6 @@
   <div id="bildirimler"></div>
   <div id="kutlama"></div>
   <div id="afis"><div class="ust">Yeni Halay Başı</div><div class="isim" id="afisIsim"></div></div>
-  <button id="muzikBtn" type="button" hidden>🥁 Davul-zurnayı başlat</button>
 </div>
 
 <script>
@@ -260,10 +247,9 @@
       bildirim(msg.gift, tip);
       kutlamaBaslat(msg.gift, tip);
       konfetiPatlat(14 + Math.min(60, Math.round(Math.sqrt(msg.gift.diamonds) * 3)));
-      zil(tip);
       if (tip >= 2) for (let i = 0; i < tip; i++) setTimeout(havaiFisek, i * 350);
     }
-    if (msg.leaderChanged && dancers[0]) { afis(dancers[0].name); konfetiPatlat(160); zil(4); }
+    if (msg.leaderChanged && dancers[0]) { afis(dancers[0].name); konfetiPatlat(160); }
     tabloCiz();
   }
 
@@ -1250,144 +1236,6 @@
     requestAnimationFrame(cerceve);
   }
 
-  // ---------- Davul-zurna: kendi bestemiz, telif yok ----------
-  // ?muzik=yok ile kapatılır. Tarayıcı izin verirse kendiliğinden, vermezse butona basınca başlar.
-  const MUZIK = params.get('muzik') !== 'yok';
-  let ses = null;
-  const nota = (m) => 440 * Math.pow(2, (m - 69) / 12);
-  // Hicaz makamında (Re): 62 Re, 63 Mi♭, 66 Fa♯, 67 Sol, 69 La, 70 Si♭, 72 Do, 74 Re
-  const EZGI = [
-    [69, 2], [70, 1], [69, 1], [67, 2], [66, 2],   [67, 1], [69, 1], [70, 2], [69, 4],
-    [74, 2], [72, 1], [70, 1], [69, 2], [67, 2],   [66, 1], [67, 1], [69, 1], [67, 1], [66, 2], [63, 1], [66, 1],
-    [62, 2], [66, 2], [67, 2], [69, 2],            [70, 1], [69, 1], [67, 1], [69, 1], [70, 2], [72, 2],
-    [74, 3], [72, 1], [70, 2], [69, 2],            [67, 1], [66, 1], [63, 1], [66, 1], [62, 4],
-  ];
-  const DAVUL = ['D', '', 't', 'D', 'D', '', 't', 't'];   // DÜM . tek DÜM DÜM . tek tek
-
-  // Zurna + davul + dem: verilen ses ortamında t0'dan itibaren bütün ezgiyi bir kez çalar
-  function ezgiCal(a, cikis, t0) {
-    const yarim = 60 / BPM / 2;
-    const toplam = EZGI.reduce((t, [, u]) => t + u, 0);
-    const bitis = t0 + toplam * yarim;
-    const gurultu = a.createBuffer(1, a.sampleRate, a.sampleRate);
-    const v = gurultu.getChannelData(0); for (let i = 0; i < v.length; i++) v[i] = Math.random() * 2 - 1;
-    // zurna: iki dalga + burun sesi veren filtre + titreşim
-    const zf = a.createBiquadFilter(); zf.type = 'bandpass'; zf.frequency.value = 1500; zf.Q.value = 0.9;
-    const zg = a.createGain(); zg.gain.value = 0; zf.connect(zg); zg.connect(cikis);
-    const z1 = a.createOscillator(); z1.type = 'sawtooth';
-    const z2 = a.createOscillator(); z2.type = 'square'; z2.detune.value = 8;
-    const lfo = a.createOscillator(); lfo.frequency.value = 5.6;
-    const lfoG = a.createGain(); lfoG.gain.value = 14; lfo.connect(lfoG); lfoG.connect(z1.detune); lfoG.connect(z2.detune);
-    const z2g = a.createGain(); z2g.gain.value = 0.5;
-    z1.connect(zf); z2.connect(z2g); z2g.connect(zf);
-    // dem: alttan sürekli Re
-    const dem = a.createOscillator(); dem.type = 'sawtooth'; dem.frequency.value = nota(50);
-    const df = a.createBiquadFilter(); df.type = 'lowpass'; df.frequency.value = 700;
-    const dg = a.createGain(); dg.gain.value = 0.035; dem.connect(df); df.connect(dg); dg.connect(cikis);
-    [z1, z2, lfo, dem].forEach((o) => { o.start(t0); o.stop(bitis); });
-    let t = t0, adim = 0, onceki = nota(EZGI[0][0]);
-    for (const [m, u] of EZGI) {
-      const f = nota(m);
-      for (const o of [z1, z2]) { o.frequency.setValueAtTime(onceki, t); o.frequency.linearRampToValueAtTime(f, t + 0.035); }
-      zg.gain.setValueAtTime(0.05, t); zg.gain.linearRampToValueAtTime(0.13, t + 0.03);
-      zg.gain.setValueAtTime(0.13, t + u * yarim - 0.03); zg.gain.linearRampToValueAtTime(0.07, t + u * yarim);
-      onceki = f;
-      for (let k = 0; k < u; k++, adim++) {
-        const d = DAVUL[adim % 8], tt = t + k * yarim;
-        if (!d) continue;
-        const n = a.createBufferSource(); n.buffer = gurultu;
-        const nf = a.createBiquadFilter(), ng = a.createGain();
-        if (d === 'D') {
-          const o = a.createOscillator(), og = a.createGain();
-          o.frequency.setValueAtTime(115, tt); o.frequency.exponentialRampToValueAtTime(48, tt + 0.25);
-          og.gain.setValueAtTime(0.95, tt); og.gain.exponentialRampToValueAtTime(0.001, tt + 0.38);
-          o.connect(og); og.connect(cikis); o.start(tt); o.stop(Math.min(bitis, tt + 0.4));
-          nf.type = 'lowpass'; nf.frequency.value = 700; ng.gain.setValueAtTime(0.35, tt); ng.gain.exponentialRampToValueAtTime(0.001, tt + 0.09);
-        } else {
-          nf.type = 'highpass'; nf.frequency.value = 2200; ng.gain.setValueAtTime(0.32, tt); ng.gain.exponentialRampToValueAtTime(0.001, tt + 0.07);
-        }
-        n.connect(nf); nf.connect(ng); ng.connect(cikis); n.start(tt); n.stop(Math.min(bitis, tt + 0.12));
-      }
-      t += u * yarim;
-    }
-    return bitis - t0;
-  }
-
-  // Ezgiyi bir kez kayda alır (yaklaşık 33 sn) ve döngüde çalan bir ses dosyasına çevirir.
-  // Böylece müzik hiç durmaz: başka uygulamaya geçsen de çalmaya devam eder.
-  async function muzikDosyasi() {
-    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    const sr = 44100;
-    const sure = EZGI.reduce((t, [, u]) => t + u, 0) * (60 / BPM / 2);
-    const a = new OAC(1, Math.ceil(sure * sr), sr);
-    const g = a.createGain(); g.gain.value = 0.6; g.connect(a.destination);
-    ezgiCal(a, g, 0);
-    const buf = await new Promise((ok) => { a.oncomplete = (e) => ok(e.renderedBuffer); const p = a.startRendering(); if (p && p.then) p.then(ok); });
-    const veri = buf.getChannelData(0), n = veri.length;
-    const ab = new ArrayBuffer(44 + n * 2), dv = new DataView(ab);
-    const yaz = (o, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(o + i, str.charCodeAt(i)); };
-    yaz(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); yaz(8, 'WAVE'); yaz(12, 'fmt ');
-    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-    yaz(36, 'data'); dv.setUint32(40, n * 2, true);
-    for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, veri[i])) * 0x7fff, true);
-    return URL.createObjectURL(new Blob([ab], { type: 'audio/wav' }));
-  }
-
-  // Zil sesleri için canlı ses ortamı
-  function sesKur() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC || ses) return ses;
-    const a = new AC();
-    const ana = a.createGain(); ana.gain.value = 0.6; ana.connect(a.destination);
-    const gurultu = a.createBuffer(1, a.sampleRate, a.sampleRate);
-    const v = gurultu.getChannelData(0); for (let i = 0; i < v.length; i++) v[i] = Math.random() * 2 - 1;
-    ses = { a, ana, gurultu };
-    return ses;
-  }
-  // takı zili: takı büyüdükçe daha çok nota; 4 = yeni halay başı (zil + ziller)
-  function zil(tip) {
-    if (!ses || ses.a.state !== 'running') return;
-    const { a, ana, gurultu } = ses, t = a.currentTime + 0.02;
-    const notalar = [86, 90, 93, 98, 102].slice(0, Math.min(5, 2 + tip));
-    notalar.forEach((m, i) => {
-      const o = a.createOscillator(), g = a.createGain();
-      o.type = 'sine'; o.frequency.value = nota(m);
-      g.gain.setValueAtTime(0.0001, t + i * 0.09); g.gain.exponentialRampToValueAtTime(0.16, t + i * 0.09 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.09 + 0.9);
-      o.connect(g); g.connect(ana); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 1);
-    });
-    if (tip >= 3) {
-      const n = a.createBufferSource(); n.buffer = gurultu; n.loop = true;
-      const f = a.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 5000;
-      const g = a.createGain(); g.gain.setValueAtTime(0.35, t); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
-      n.connect(f); f.connect(g); g.connect(ana); n.start(t); n.stop(t + 1.5);
-    }
-  }
-  let calar = null;
-  async function muzikHazirla() {
-    if (!MUZIK) return;
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* eski tarayıcı */ }
-    const btn = $('muzikBtn');
-    const cal = () => {
-      try { sesKur(); if (ses && ses.a.state !== 'running') ses.a.resume(); } catch { /* zil olmadan da çalışır */ }
-      if (!calar) return Promise.reject(new Error('hazır değil'));
-      return calar.play().then(() => { btn.hidden = true; });
-    };
-    btn.onclick = () => { cal().catch(() => {}); };
-    try {
-      calar = new Audio(await muzikDosyasi());
-      calar.loop = true;
-      calar.setAttribute('playsinline', '');
-      // bir şey müziği durdurursa (arama, bildirim sesi…) tekrar başlat
-      calar.addEventListener('pause', () => setTimeout(() => { if (calar.paused) cal().catch(() => { btn.hidden = false; }); }, 800));
-      if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Davul-zurna', artist: 'Bağış Halayı' });
-    } catch { return; }
-    cal().catch(() => { btn.hidden = false; });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && calar.paused) cal().catch(() => { btn.hidden = false; }); });
-    document.addEventListener('pointerdown', () => { if (calar.paused) cal().catch(() => {}); });
-  }
-
   // ---------- Bağlantı (gerçek yayın) ----------
   function sunucuyaBaglan() {
     const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
@@ -1457,7 +1305,6 @@
   boyut();
   tabloCiz();
   if (DEMO) demoKur(); else sunucuyaBaglan();
-  muzikHazirla();
   requestAnimationFrame(cerceve);
 })();
 </script>
