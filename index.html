@@ -264,8 +264,8 @@
   let dancers = [];                // sıralı, [0] = halay başı
   const gorsel = new Map();
   const kutlamalar = new Map();    // id -> {name, tip, bitis, sure}
-  // 2 dakika (?sure=120) hediye atmayan halaydan (ve masadan) el sallayıp ayrılır; yeniden hediye atınca geri gelir
-  const AKTIF_SN = Math.max(15, Number(params.get('sure')) || 120);
+  // Süre sınırı kapalı: herkes halayda kalır. İstenirse ?sure=120 ile açılır (o kadar saniye hediye atmayan ayrılır).
+  const AKTIF_SN = Number(params.get('sure')) > 0 ? Math.max(15, Number(params.get('sure'))) : Infinity;
   const sonHediye = new Map();     // id -> son hediye/katılım zamanı
   const aktifMi = (id) => simdi() - (sonHediye.get(id) ?? -1e9) < AKTIF_SN;
   const sonPoz = new Map();        // id -> son çizilen poz (ayrılırken kullanılır)
