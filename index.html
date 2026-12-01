@@ -90,7 +90,7 @@
 
   /* Kutlama şeridi: süresi biten kutlama kaybolur */
   #kutlama {
-    position: absolute; top: 28%; left: 4%; right: 4%;
+    position: absolute; top: 19%; left: 4%; right: 4%;
     display: grid; gap: 6px; justify-items: center;
   }
   .kutla {
@@ -137,6 +137,13 @@
   }
   #muzikBtn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   @keyframes nabiz { 50% { transform: translateX(-50%) scale(1.06); } }
+
+  /* PC (yatay) görünüm: yazılar üst köşelere, sahne ortada geniş */
+  body.yatay #kutlama { top: 3%; left: 28%; right: 28%; }
+  body.yatay #bildirimler { top: 3%; right: 2%; max-width: 24%; }
+  body.yatay #afis { top: 30%; }
+  body.yatay #afis .isim { font-size: clamp(30px, 5vw, 80px); }
+  body.demo #sahne { aspect-ratio: 16 / 9 !important; width: min(100% - 32px, 1200px) !important; flex: 0 1 auto !important; height: auto !important; }
 
   /* Demo kontrol paneli (sadece demo modunda) */
   #panel {
@@ -202,7 +209,7 @@
   const FORCE_DEMO = false;
   const params = new URLSearchParams(location.search);
   const DEMO = FORCE_DEMO || params.has('demo');
-  const MAX = Math.max(3, Number(params.get('max')) || 14);   // ekranda en fazla kaç kişi
+  const MAX = Math.max(3, Number(params.get('max')) || 24);   // 2 halka × 12 kişi   // ekranda en fazla kaç kişi
   const BPM = Number(params.get('bpm')) || 132;               // davul hızı
   // arkaplan=tam (düğün salonu) | kenar (sadece perde, ışık, pist; ortası şeffaf) | yok
   const ARKA = ['tam', 'kenar', 'yok'].includes(params.get('arkaplan')) ? params.get('arkaplan') : 'tam';
@@ -257,6 +264,22 @@
   let dancers = [];                // sıralı, [0] = halay başı
   const gorsel = new Map();
   const kutlamalar = new Map();    // id -> {name, tip, bitis, sure}
+  // 2 dakika (?sure=120) hediye atmayan halaydan (ve masadan) el sallayıp ayrılır; yeniden hediye atınca geri gelir
+  const AKTIF_SN = Math.max(15, Number(params.get('sure')) || 120);
+  const sonHediye = new Map();     // id -> son hediye/katılım zamanı
+  const aktifMi = (id) => simdi() - (sonHediye.get(id) ?? -1e9) < AKTIF_SN;
+  const sonPoz = new Map();        // id -> son çizilen poz (ayrılırken kullanılır)
+  const ayrilanlar = [];           // [{p, t0}]
+  let oncekiAktif = new Set();
+  // Misafir masaları: Türk kahvesi atan halaydan çıkıp masaya oturur (4 masa × 4 sandalye)
+  const oturanlar = new Map();     // id -> koltuk no (0..15)
+  const KOLTUK_SAYISI = 16;
+  function oturt(id) {
+    if (oturanlar.has(id)) return true;
+    const dolu = new Set(oturanlar.values());
+    for (let k = 0; k < KOLTUK_SAYISI; k++) if (!dolu.has(k)) { oturanlar.set(id, k); return true; }
+    return false;   // masalar dolu: dans etmeye devam
+  }
   const pastaKuyruk = [];          // [{metin}]
   let pasta = null;
   // Hediye atan önce sahnenin ortasına çıkıp tek başına oynar, sonra halaydaki yerine geçer
@@ -307,13 +330,20 @@
 
   function guncelle(msg) {
     dancers = msg.dancers || [];
+    const an = simdi();
+    if (Array.isArray(msg.takilar)) sonHediye.clear();
+    for (const d of dancers) if (!sonHediye.has(d.id)) sonHediye.set(d.id, an);   // ilk görülen: süre şimdi başlar
+    if (msg.gift) sonHediye.set(msg.gift.id, an);
+    if (msg.katilan) sonHediye.set(msg.katilan.id, an);
     dancers.slice(0, MAX).forEach(gorselAl);
     if (Array.isArray(msg.takilar)) { takiSifirla(); msg.takilar.forEach((x) => takiEkle(x, false)); }
     if (msg.gift) {
       const item = takiEkle(msg.gift, true), tip = item.tip;
       bildirim(msg.gift, item);
       kutlamaBaslat(msg.gift, tip, item.fiil);
-      if (item.tur === 'pasta') {
+      if (item.kisi === 'konuk') {
+        /* masaya yürüyüp oturur; ortaya çıkmaz */
+      } else if (item.tur === 'pasta') {
         // kalp (ya da pasta) hediyesi: gelin ile damat pastayı keser, dilim ikram masasına gider
         pastaKuyruk.push({ metin: `${msg.gift.name} pastayı kestirdi!`, t: simdi(), dilim: item });
         ortayaCagir(msg.gift.id, 3.5 + tip * 1.5, null);
@@ -386,7 +416,7 @@
   }
   function aktifKutlamalar() {
     const t = simdi();
-    for (const [id, k] of kutlamalar) if (k.bitis <= t) kutlamalar.delete(id);
+    for (const [id, k] of kutlamalar) if (k.bitis <= t || !aktifMi(id)) kutlamalar.delete(id);
     return [...kutlamalar.values()].sort((a, b) => b.tip - a.tip || b.bitis - a.bitis);
   }
   function seritCiz() {
@@ -401,12 +431,18 @@
 
   // ---------- Takılar (gelin & damat) ----------
   const taki = { liste: [], kurdele: { gelin: 0, damat: 0 }, sira: 0, bilezik: 0, set: 0, masa: 0 };
-  function takiSifirla() { taki.liste = []; taki.kurdele = { gelin: 0, damat: 0 }; taki.sira = 0; taki.bilezik = 0; taki.set = 0; taki.masa = 0; ucanlar.length = 0; orta = null; ortaKuyruk.length = 0; pasta = null; pastaKuyruk.length = 0; }
+  function takiSifirla() { taki.liste = []; taki.kurdele = { gelin: 0, damat: 0 }; taki.sira = 0; taki.bilezik = 0; taki.set = 0; taki.masa = 0; ucanlar.length = 0; orta = null; ortaKuyruk.length = 0; pasta = null; pastaKuyruk.length = 0; oturanlar.clear(); }
   function takiEkle(g, anim) {
     const tip = tipBul(g.diamonds);
     let h = turBul(g.giftName);
     if (h && h.tur !== 'pasta' && tip > 1) h = null;   // büyük hediyede bilezik/set; pasta her zaman pasta
     const item = { tip, tur: h ? h.tur : null, fiil: h ? h.fiil : TAKI[tip].fiil, name: g.name, gorunur: !anim, renk: PARA_RENK[taki.liste.length % PARA_RENK.length] };
+    if (h && h.tur === 'kahve' && g.id && oturt(g.id)) {
+      // Türk kahvesi: masaya oturur, kahvesi önüne gelir (takı listesine girmez)
+      item.kisi = 'konuk'; item.fiil = 'masaya oturdu, Türk kahvesi içiyor ☕';
+      return item;
+    }
+    if (g.id && oturanlar.has(g.id)) oturanlar.delete(g.id);   // başka hediye atan oturan kalkar, halaya döner
     if (h && h.yer === 'masa') {
       item.kisi = 'masa'; item.slot = taki.masa++;
     } else if (tip <= 1) {
@@ -423,8 +459,9 @@
   function takiKonum(item) {
     if (!cift) return { x: W / 2, y: H / 2, s: 1 };
     if (item.kisi === 'masa') {
-      const m = cift.masa, sl = item.slot % 12, c = sl % 4, r = Math.floor(sl / 4);
-      return { x: m.x + (c - 1.5) * 14 * m.s + (r % 2 ? 7 * m.s : 0), y: m.ust - (2 - r) * 5 * m.s, s: m.s };
+      // gelin masasının üstü: ortadaki çiçeği boş bırakıp iki yana dizilir
+      const m = cift.masa, sl = item.slot % 12, yan = sl % 2 ? 1 : -1, k = Math.floor(sl / 2);
+      return { x: m.x + yan * (22 + (k % 3) * 14) * m.s, y: m.ust - 3 * m.s - Math.floor(k / 3) * 5 * m.s, s: m.s };
     }
     const p = cift[item.kisi], s = p.s;
     if (item.tip <= 1) {
@@ -441,16 +478,24 @@
   // ---------- Ölçüler ----------
   let W = 0, H = 0, DPR = 1, K = 1;
   let ampuller = [];
+  // Ekran yönü: telefon (dikey 9:16) ya da PC (yatay 16:9) — ikisine de uyar
+  const yatayMi = () => true;   // sadece yatay (PC, 16:9)
   function halka() {
-    const rx = Math.min(W * 0.4, H * 0.23);
-    return { cx: W / 2, cy: H * 0.65, rx, ry: rx * 0.36, temel: kirp(W / 370, 0.8, 1.9) };
+    const temel = kirp(Math.min(W, H * 0.5625) / 370, 0.7, 3);
+    if (yatayMi()) {
+      // iki halay halkası yan yana: (0.3W) ve (0.7W)
+      return { cx: W / 2, cy: H * 0.765, rx: Math.min(W * 0.175, H * 0.5), ry: H * 0.15, temel, yatay: true, duvar: H * 0.36,
+               halkalar: [W * 0.3, W * 0.7] };
+    }
+    return { cx: W / 2, cy: H * 0.71, rx: W * 0.42, ry: H * 0.15, temel, yatay: false, duvar: H * 0.47 };
   }
 
   function boyut() {
     const r = canvas.getBoundingClientRect();
     if (!r.width || !r.height) return;
     DPR = Math.min(2, window.devicePixelRatio || 1);
-    W = r.width; H = r.height; K = kirp(W / 400, 0.8, 2.4);
+    W = r.width; H = r.height; K = kirp(Math.min(W, H * 0.5625) / 400, 0.7, 2.6);
+    document.body.classList.add('yatay');
     canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
     arkaPlanHazirla();
   }
@@ -512,7 +557,7 @@
     ampuller = [];
     if (ARKA === 'yok') return;
     const h = halka();
-    const duvarAlt = H * 0.47;
+    const duvarAlt = halka().duvar;
 
     if (ARKA === 'tam') {
       let g = b.createLinearGradient(0, 0, 0, duvarAlt);
@@ -534,19 +579,23 @@
       for (let i = -12; i <= 12; i++) { b.beginPath(); b.moveTo(W / 2 + i * W * 0.06, duvarAlt); b.lineTo(W / 2 + i * W * 0.35, H); b.stroke(); }
       for (let j = 1; j < 9; j++) { const y = duvarAlt + (H - duvarAlt) * Math.pow(j / 9, 1.6); b.beginPath(); b.moveTo(0, y); b.lineTo(W, y); b.stroke(); }
       b.restore();
-      masa(b, W * 0.27, H * 0.455, 0.72 * K);
-      masa(b, W * 0.73, H * 0.455, 0.72 * K);
+      if (!yatayMi()) {
+        masa(b, W * 0.17, duvarAlt - H * 0.015, 0.72 * K);
+        masa(b, W * 0.83, duvarAlt - H * 0.015, 0.72 * K);
+      }
     }
 
     // dans pisti ışığı
-    b.save();
-    b.translate(h.cx, h.cy); b.scale(1, h.ry / h.rx);
-    const g = b.createRadialGradient(0, 0, 0, 0, 0, h.rx * 1.35);
-    g.addColorStop(0, 'rgba(255,214,140,.38)'); g.addColorStop(.7, 'rgba(255,190,110,.12)'); g.addColorStop(1, 'rgba(255,190,110,0)');
-    b.fillStyle = g; b.beginPath(); b.arc(0, 0, h.rx * 1.35, 0, Math.PI * 2); b.fill();
-    b.strokeStyle = 'rgba(242,193,78,.35)'; b.lineWidth = 2 * K * h.rx / h.ry * 0.35;
-    b.beginPath(); b.arc(0, 0, h.rx * 1.18, 0, Math.PI * 2); b.stroke();
-    b.restore();
+    for (const mx of (h.halkalar || [h.cx])) {
+      b.save();
+      b.translate(mx, h.cy); b.scale(1, h.ry / h.rx);
+      const g = b.createRadialGradient(0, 0, 0, 0, 0, h.rx * 1.35);
+      g.addColorStop(0, 'rgba(255,214,140,.38)'); g.addColorStop(.7, 'rgba(255,190,110,.12)'); g.addColorStop(1, 'rgba(255,190,110,0)');
+      b.fillStyle = g; b.beginPath(); b.arc(0, 0, h.rx * 1.35, 0, Math.PI * 2); b.fill();
+      b.strokeStyle = 'rgba(242,193,78,.35)'; b.lineWidth = 2 * K * h.rx / h.ry * 0.35;
+      b.beginPath(); b.arc(0, 0, h.rx * 1.18, 0, Math.PI * 2); b.stroke();
+      b.restore();
+    }
 
     perde(b, false); perde(b, true);
     const sy = H * 0.045, n = Math.max(4, Math.round(W / (70 * K)));
@@ -853,8 +902,13 @@
     {
       const { x, s, kalca, omuz, zemin } = damat;
       ctx.strokeStyle = '#0b0b10'; ctx.lineWidth = 9 * s;
-      ctx.beginPath(); ctx.moveTo(x - 5 * s, kalca); ctx.lineTo(x - 9 * s, zemin - 2 * s); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(x + 5 * s, kalca); ctx.lineTo(x + 9 * s, zemin - 2 * s); ctx.stroke();
+      if (damat.oturuyor) {
+        // oturur: dizler öne, baldırlar aşağı
+        for (const k of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x + k * 5 * s, kalca); ctx.lineTo(x + k * 8 * s, kalca + 6 * s); ctx.lineTo(x + k * 9 * s, zemin - 2 * s); ctx.stroke(); }
+      } else {
+        ctx.beginPath(); ctx.moveTo(x - 5 * s, kalca); ctx.lineTo(x - 9 * s, zemin - 2 * s); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x + 5 * s, kalca); ctx.lineTo(x + 9 * s, zemin - 2 * s); ctx.stroke();
+      }
       for (const fx of [x - 9 * s, x + 9 * s]) {
         ctx.fillStyle = '#050507'; ctx.beginPath(); ctx.ellipse(fx, zemin, 7.5 * s, 3.4 * s, 0, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.beginPath(); ctx.ellipse(fx + 2 * s, zemin - 1.2 * s, 2.4 * s, 0.9 * s, 0, 0, Math.PI * 2); ctx.fill();
@@ -1059,7 +1113,9 @@
 
   // ---------- İkram masası (çay, kahve, baklava…) ----------
   function masaCiz(m, t) {
-    const { x, s, zemin, ust } = m;
+    const { x, s: s0, zemin, ust } = m;
+    const s = s0;
+    if (m.gelinMasasi) { gelinMasasiCiz(m, t); return; }
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(x, zemin + 1 * s, 30 * s, 5 * s, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#b8862b'; ctx.fillRect(x - 2 * s, ust, 4 * s, zemin - ust);
@@ -1080,6 +1136,144 @@
       ctx.font = `900 ${9 * s}px Rubik, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7a1430'; ctx.fillText('+' + (masadakiler.length - 12), x + 25 * s, ust + 6 * s);
     }
+    ctx.restore();
+  }
+
+  // Gelin masası: gelin-damadın önünde uzun, örtülü, çiçekli masa; ikramlar üstüne konur
+  function gelinMasasiCiz(m, t) {
+    const { x, s, zemin, ust } = m, yw = 66 * s;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(x, zemin + 2 * s, yw + 6 * s, 5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    const g = ctx.createLinearGradient(x - yw, 0, x + yw, 0);
+    g.addColorStop(0, '#e2d8ca'); g.addColorStop(0.5, '#fffaf2'); g.addColorStop(1, '#d9cebf');
+    ctx.fillStyle = g; ctx.fillRect(x - yw, ust, 2 * yw, zemin - ust);
+    // dantel etek
+    ctx.fillStyle = '#fffaf2'; ctx.beginPath(); ctx.moveTo(x - yw, zemin);
+    for (let i = 0; i < 12; i++) { const x0 = x - yw + i * (2 * yw / 12); ctx.quadraticCurveTo(x0 + yw / 12, zemin + 4 * s, x0 + 2 * yw / 12, zemin); }
+    ctx.lineTo(x + yw, zemin - 2 * s); ctx.lineTo(x - yw, zemin - 2 * s); ctx.closePath(); ctx.fill();
+    // kırmızı şerit + altın kenar
+    ctx.fillStyle = '#b3122d'; ctx.fillRect(x - yw, ust + 4 * s, 2 * yw, 4 * s);
+    ctx.fillStyle = '#d4af37'; ctx.fillRect(x - yw, ust, 2 * yw, 2 * s); ctx.fillRect(x - yw, ust + 8 * s, 2 * yw, 1.2 * s);
+    // önde çiçek kümesi
+    for (const [dx, dy, r, c] of [[-6, 12, 3.4, '#f4c6d3'], [0, 11, 3.8, '#ffffff'], [6, 12, 3.4, '#e86a92'], [-11, 13, 2.4, '#7aa874'], [11, 13, 2.4, '#7aa874']]) {
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + dx * s, ust + dy * s, r * s, 0, Math.PI * 2); ctx.fill();
+    }
+    // ikramlar (masanın üstünde, iki yana dizili)
+    const masadakiler = taki.liste.filter((i) => i.kisi === 'masa' && i.gorunur);
+    masadakiler.slice(-12).forEach((i) => { const k = takiKonum(i); takiCiz(i, k.x, k.y, s * 1.3, t); });
+    if (masadakiler.length > 12) {
+      ctx.font = `900 ${9 * s}px Rubik, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#7a1430'; ctx.fillText('+' + (masadakiler.length - 12), x + yw - 10 * s, ust + 16 * s);
+    }
+    ctx.restore();
+  }
+  // Gelin-damat koltuğu: kadife, altın çerçeveli, kalpli
+  function koltukCiz(x, zemin, s) {
+    const w = 62 * s, oturak = zemin - 22 * s, tepe = zemin - 104 * s;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.beginPath(); ctx.ellipse(x, zemin, w + 8 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill();
+    // arkalık
+    const g = ctx.createLinearGradient(0, tepe, 0, oturak);
+    g.addColorStop(0, '#8e1a3c'); g.addColorStop(1, '#5b0f27');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(x - w, oturak); ctx.lineTo(x - w, tepe + 26 * s);
+    ctx.quadraticCurveTo(x - w * 0.5, tepe - 6 * s, x, tepe + 10 * s);
+    ctx.quadraticCurveTo(x + w * 0.5, tepe - 6 * s, x + w, tepe + 26 * s);
+    ctx.lineTo(x + w, oturak); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 3 * s; ctx.stroke();
+    // kapitone düğmeler
+    ctx.fillStyle = 'rgba(255,220,140,.55)';
+    for (let r = 0; r < 3; r++) for (let c = -3; c <= 3; c++) { ctx.beginPath(); ctx.arc(x + c * 15 * s + (r % 2 ? 7.5 * s : 0), tepe + 34 * s + r * 16 * s, 1.4 * s, 0, Math.PI * 2); ctx.fill(); }
+    // tepede kalp
+    ctx.fillStyle = '#f2c14e'; const hx = x, hy = tepe + 4 * s, b = 2.2 * s;
+    ctx.beginPath(); ctx.moveTo(hx, hy + 3.5 * b); ctx.bezierCurveTo(hx - 6 * b, hy - 1 * b, hx - 3 * b, hy - 5 * b, hx, hy - 2 * b); ctx.bezierCurveTo(hx + 3 * b, hy - 5 * b, hx + 6 * b, hy - 1 * b, hx, hy + 3.5 * b); ctx.fill();
+    // oturak ve kolçaklar
+    ctx.fillStyle = '#6e1430'; ctx.fillRect(x - w, oturak - 4 * s, 2 * w, 10 * s);
+    ctx.fillStyle = '#d4af37';
+    for (const k of [-1, 1]) { ctx.beginPath(); ctx.roundRect(x + k * w - 6 * s, oturak - 24 * s, 12 * s, 30 * s, 5 * s); ctx.fill(); }
+    // ayaklar
+    for (const k of [-0.85, 0.85]) ctx.fillRect(x + k * w - 2 * s, oturak + 6 * s, 4 * s, zemin - oturak - 6 * s);
+    ctx.restore();
+  }
+
+  // ---------- Misafir masaları ----------
+  function misafirMasalari(h) {
+    const s = h.temel * 1.0;
+    // gelin-damadın iki yanında, aynı hizada: yakın iki masa + dış iki masa
+    const yy = h.yatay ? h.duvar / H + 0.075 : h.duvar / H + 0.05;
+    const yer = h.yatay ? [[0.355, yy], [0.645, yy], [0.2, yy], [0.8, yy]] : [[0.17, yy], [0.83, yy], [0.14, 0.9], [0.86, 0.9]];
+    return yer.map(([fx, fy], m) => {
+      const x = W * fx, y = H * fy, ms = s * 1.15;
+      // koltuklar: önde sol/sağ yanda, arkada sol/sağ
+      const koltuk = [[-34, 2, 'on'], [34, 2, 'on'], [-17, -14, 'arka'], [17, -14, 'arka']]
+        .map(([dx, dy, k]) => ({ x: x + dx * ms, y: y + dy * ms, s: ms * (k === 'arka' ? 0.9 : 1), yon: dx < 0 ? 1 : -1, k }));
+      return { x, y, s: ms, koltuk, no: m };
+    });
+  }
+  function misafirMasaCiz(m, t, oturanKahve) {
+    const { x, y, s } = m, ust = y - 16 * s;
+    ctx.save();
+    // boş sandalyeler (arkadakiler masanın arkasında görünür)
+    m.koltuk.filter((k) => k.k === 'arka').forEach((k) => sandalyeCiz(k.x, k.y, k.s, k.yon));
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(x, y + 2 * s, 30 * s, 5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    const g = ctx.createLinearGradient(x - 24 * s, 0, x + 24 * s, 0);
+    g.addColorStop(0, '#e2d8ca'); g.addColorStop(0.5, '#fffaf2'); g.addColorStop(1, '#d9cebf');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - 22 * s, ust); ctx.lineTo(x - 24 * s, y);
+    for (let i = 0; i < 6; i++) { const x0 = x - 24 * s + i * (48 * s / 6); ctx.quadraticCurveTo(x0 + 4 * s, y + 3 * s, x0 + 8 * s, y); }
+    ctx.lineTo(x + 22 * s, ust); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fffaf2'; ctx.beginPath(); ctx.ellipse(x, ust, 22 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 1 * s; ctx.stroke();
+    ctx.fillStyle = '#b3122d'; ctx.fillRect(x - 23 * s, ust + 5 * s, 46 * s, 2 * s);
+    // ortada küçük çiçek + mum
+    for (const [dx, dy, r, c] of [[-3, -5, 2.6, '#f4c6d3'], [3, -5, 2.6, '#ffffff'], [0, -8, 2.6, '#e86a92']]) { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + dx * s, ust + dy * s, r * s, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = '#ffcf6b'; ctx.beginPath(); ctx.ellipse(x + 10 * s, ust - 5 * s + Math.sin(t * 9 + m.no) * 0.4 * s, 1.2 * s, 2.4 * s, 0, 0, Math.PI * 2); ctx.fill();
+    // oturanların kahveleri
+    oturanKahve.forEach((k) => takiCiz({ tur: 'kahve' }, x + k.yon * -10 * s * (k.k === 'arka' ? 0.6 : 1), ust - (k.k === 'arka' ? 2 : -1) * s, s * 1.1, t));
+    ctx.restore();
+  }
+  function sandalyeCiz(x, y, s, yon) {
+    ctx.save();
+    ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 2 * s;
+    const sx = x - yon * 8 * s;   // arkalık, masanın ters tarafında
+    ctx.beginPath(); ctx.moveTo(sx, y); ctx.lineTo(sx, y - 46 * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + yon * 6 * s, y); ctx.lineTo(x + yon * 6 * s, y - 20 * s); ctx.stroke();
+    ctx.fillStyle = '#7a1430'; ctx.fillRect(Math.min(sx, x + yon * 8 * s), y - 22 * s, Math.abs(x + yon * 8 * s - sx), 4 * s);
+    ctx.fillStyle = '#fffaf2'; ctx.fillRect(sx - 2 * s, y - 46 * s, 4 * s, 22 * s);
+    ctx.restore();
+  }
+  function oturanCiz(p, t) {
+    const { d, g, x, s, yon, zemin } = p;
+    const kalca = zemin - 22 * s + Math.sin(t * 2 + (g.isilti[0].ph)) * 0.6 * s, omuz = kalca - 40 * s;
+    sandalyeCiz(x, zemin, s, yon);
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // bacaklar: uyluk masaya doğru, baldır aşağı
+    ctx.strokeStyle = g.stil === 'abiye' ? koyu(g.renk, 0.8) : koyu(g.renk, 0.8); ctx.lineWidth = 8 * s;
+    ctx.beginPath(); ctx.moveTo(x, kalca); ctx.lineTo(x + yon * 14 * s, kalca + 2 * s); ctx.lineTo(x + yon * 15 * s, zemin - 2 * s); ctx.stroke();
+    ctx.fillStyle = '#0b0b0e'; ctx.beginPath(); ctx.ellipse(x + yon * 18 * s, zemin - 1 * s, 5 * s, 2.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    // gövde
+    ctx.fillStyle = g.renk;
+    ctx.beginPath(); ctx.moveTo(x - 12 * s, omuz); ctx.lineTo(x + 12 * s, omuz); ctx.lineTo(x + 10 * s, kalca + 3 * s); ctx.lineTo(x - 10 * s, kalca + 3 * s); ctx.closePath(); ctx.fill();
+    if (g.stil === 'takim') {
+      ctx.fillStyle = '#fbf8f2'; ctx.beginPath(); ctx.moveTo(x - 5 * s, omuz); ctx.lineTo(x + 5 * s, omuz); ctx.lineTo(x, omuz + 18 * s); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#0b0b0e'; ctx.fillRect(x - 4 * s, omuz + 1 * s, 8 * s, 3 * s);
+    } else {
+      ctx.fillStyle = TEN; ctx.beginPath(); ctx.moveTo(x - 6 * s, omuz + 1 * s); ctx.quadraticCurveTo(x, omuz + 10 * s, x + 6 * s, omuz + 1 * s); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e0b13f'; ctx.fillRect(x - 9 * s, kalca - 8 * s, 18 * s, 3 * s);
+    }
+    // kollar: masaya doğru uzanan el fincanı tutar, diğeri dizinde
+    ctx.strokeStyle = g.stil === 'abiye' ? TEN : g.renk; ctx.lineWidth = 6 * s;
+    const kaldir = Math.max(0, Math.sin(t * 0.9 + g.isilti[1].ph * 3)) ** 8;   // arada kahveden bir yudum
+    ctx.beginPath(); ctx.moveTo(x + yon * 10 * s, omuz + 3 * s); ctx.lineTo(x + yon * (20 - 10 * kaldir) * s, omuz + (26 - 22 * kaldir) * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x - yon * 10 * s, omuz + 3 * s); ctx.lineTo(x + yon * 4 * s, kalca); ctx.stroke();
+    ctx.fillStyle = TEN; ctx.fillRect(x - 3 * s, omuz - 5 * s, 6 * s, 6 * s);
+    const kr = 16 * s, ky = omuz - kr - 2 * s;
+    kafa(x, ky, kr, d, g, false);
+    if (kaldir > 0.3) takiCiz({ tur: 'kahve' }, x + yon * 10 * s, omuz + 6 * s, s * 0.9, t);
+    // isim
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.font = `700 ${10.5 * s}px Rubik, sans-serif`; ctx.lineWidth = 3 * s; ctx.strokeStyle = 'rgba(20,6,12,.9)';
+    const ad = kisalt(d.name, 10) + ' ☕';
+    ctx.strokeText(ad, x, zemin + 3 * s); ctx.fillStyle = '#fff6e8'; ctx.fillText(ad, x, zemin + 3 * s);
     ctx.restore();
   }
 
@@ -1224,23 +1418,44 @@
     const h = halka();
     if (ARKA !== 'yok' && W) {
       const ms2 = h.temel * 0.74;
-      muzisyen(W * 0.16, H * 0.5, ms2, 'davul', t, ritim);
-      muzisyen(W * 0.8, H * 0.5, ms2, 'zurna', t, ritim);
+      const mz = h.yatay ? 0.08 : 0.14;
+      muzisyen(W * mz, h.duvar + H * 0.06, ms2, 'davul', t, ritim);
+      muzisyen(W * (1 - mz) - 8 * ms2, h.duvar + H * 0.06, ms2, 'zurna', t, ritim);
     }
 
-    // Gelin & damat: halkanın ortasında
-    const cs = h.temel * 1.1, cy = h.cy - h.ry * 0.12, csal = Math.sin(faz * Math.PI / 4) * 5 * cs;
-    const ciftBob = bob * 0.6 * cs;
-    const kisiPoz = (x) => { const kalca = cy - 46 * cs + ciftBob; return { x: x + csal, zemin: cy, s: cs, kalca, omuz: kalca - 44 * cs }; };
+    // Gelin & damat: halkanın arkasında, süslü koltukta oturuyor; önlerinde gelin masası
+    const cs = h.temel * 1.05, cy = (h.yatay ? h.duvar + H * 0.06 : h.cy - h.ry - 6 * h.temel), csal = Math.sin(faz * Math.PI / 4) * 2 * cs;
+    const ciftBob = bob * 0.3 * cs;
+    const kisiPoz = (x) => { const kalca = cy - 24 * cs + ciftBob; return { x: x + csal, zemin: cy, s: cs, kalca, omuz: kalca - 44 * cs, oturuyor: true }; };
     cift = { damat: kisiPoz(h.cx - 24 * cs), gelin: kisiPoz(h.cx + 22 * cs) };
-    cift.masa = { x: h.cx, zemin: cy + h.ry * 0.42, s: cs * 0.85 };
-    cift.masa.ust = cift.masa.zemin - 20 * cift.masa.s;
+    cift.masa = { x: h.cx, zemin: cy + 16 * cs, s: cs * 0.95, gelinMasasi: true };
+    cift.masa.ust = cift.masa.zemin - 18 * cift.masa.s;
     cift.damat.alt = cift.damat.kalca + 2 * cs;
     cift.gelin.alt = cift.gelin.kalca - 12 * cs;
     if (!cift.gelin.bilekIc) { cift.gelin.bilekIc = { x: cift.gelin.x - 20 * cs, y: cift.gelin.omuz + 20 * cs }; cift.gelin.bilekDis = { x: cift.gelin.x + 20 * cs, y: cift.gelin.omuz + 20 * cs }; }
 
     // Halay: at nalı. Önü açık kalır ki gelin-damat görünsün. Halay başı sağ önde.
-    const vis = dancers.slice(0, MAX);
+    const sahnede = dancers.filter((d) => aktifMi(d.id));
+    // süresi dolanlar: masadan kalkar, el sallayarak sahneden çıkar
+    const aktifIdler = new Set(sahnede.map((d) => d.id));
+    for (const id of oncekiAktif) {
+      if (aktifIdler.has(id)) continue;
+      oturanlar.delete(id);
+      const sp = sonPoz.get(id);
+      if (sp && dancers.some((d) => d.id === id)) ayrilanlar.push({ p: sp, t0: simdi() });
+      const g = gorsel.get(id); if (g) g.x = null;   // geri gelirse yeniden yandan katılsın
+    }
+    oncekiAktif = aktifIdler;
+    const vis = sahnede.filter((d) => !oturanlar.has(d.id)).slice(0, MAX);
+    const masalar = misafirMasalari(h);
+    const oturanPoz = sahnede.filter((d) => oturanlar.has(d.id)).map((d) => {
+      const no = oturanlar.get(d.id), m = masalar[Math.floor(no / 4)], k = m.koltuk[no % 4];
+      const g = gorselAl(d);
+      if (g.x == null) { g.x = k.x; g.y = k.y; g.s = k.s; }
+      g.x = lerp(g.x, k.x, 0.05); g.y = lerp(g.y, k.y, 0.05); g.s = lerp(g.s, k.s, 0.05);
+      const vardi = Math.hypot(g.x - k.x, g.y - k.y) < 6;
+      return { d, g, x: g.x, zemin: g.y, s: g.s, yon: k.yon, k: k.k, masa: m.no, vardi };
+    });
     // ortaya çıkma sırası
     const anT = simdi();
     if (orta && (anT > orta.bitis || !vis.some((d) => d.id === orta.id))) {
@@ -1257,23 +1472,38 @@
     }
     const halkadakiler = vis.filter((d) => !orta || d.id !== orta.id);
     const n = halkadakiler.length;
-    const adim = n > 1 ? Math.min(40, 268 / (n - 1)) : 0;   // önde 92°'lik boşluk kalır
+    // Halka: önde 92°'lik boşluk (gelin-damat görünsün) + arkada gelin-damadın tam arkasına denk gelen
+    // bölüm de boş; dansçılar sağ ve sol kanatta dizilir, kimse onların arkasında kalmaz.
+    // Büyük yuvarlak halay: sadece arkada, gelin masasının önü boş kalır; zincirin ortası en önde
+    // İki adet 12 kişilik yuvarlak halay: ilk 12 kişi birinci halkada (halay başı burada), sonraki 12 ikincide.
+    // Her halkada kişiler 30° arayla dizilir; 12 kişi olunca halka kapanır. Az kişide zincir önden başlar.
+    const HALKA_KISI = 12, adim = 360 / HALKA_KISI;
+    const halkaMerkez = h.halkalar || [h.cx];
+    const rxE = h.rx, ryE = h.ry;
+    const halkaBilgi = (j) => {
+      const hn = Math.min(halkaMerkez.length - 1, Math.floor(j / HALKA_KISI));
+      const icinde = j - hn * HALKA_KISI, bu = Math.min(HALKA_KISI, n - hn * HALKA_KISI);
+      return { hn, aci: Math.max(30, 90 - ((bu - 1) * adim) / 2) + icinde * adim };   // halay başı hep önde
+    };
+    const aciBul = (j) => halkaBilgi(j).aci;
 
     const poz = vis.map((d, i) => {
       const g = gorselAl(d);
       const ortada = !!orta && d.id === orta.id;
       const j = ortada ? -1 : halkadakiler.indexOf(d);
-      const a = (44 - Math.max(0, j) * adim) * Math.PI / 180;
+      const aDer = aciBul(Math.max(0, j));
+      const hb = halkaBilgi(Math.max(0, j)), hcx = halkaMerkez[hb.hn];
+      const a = aDer * Math.PI / 180, kanat = 'halka' + hb.hn;
       const derinlik = (Math.sin(a) + 1) / 2;
-      let hx = h.cx + h.rx * Math.cos(a), hy = h.cy + h.ry * Math.sin(a);
-      let hs = h.temel * (0.62 + 0.38 * derinlik) * (i === 0 ? 1.22 : 1);
+      let hx = hcx + rxE * Math.cos(a), hy = h.cy + ryE * Math.sin(a);
+      let hs = h.temel * (0.74 + 0.26 * derinlik) * (i === 0 ? 1.2 : 1);
       if (ortada && orta.hedef === 'masa') {
-        hx = cift.masa.x + 34 * cs; hy = cift.masa.zemin + 12 * cs; hs = cs * 1.05;   // ikram masasının yanına
+        hx = cift.masa.x + 52 * cs; hy = cift.masa.zemin + 10 * cs; hs = cs;   // gelin masasının yanına
       } else if (ortada && orta.hedef) {
         // takıyı takacağı kişinin yanına gider (gelinin sağına ya da damadın soluna)
         const yan = orta.hedef === 'gelin' ? 1 : -1;
-        hx = cift[orta.hedef].x + yan * 28 * cs; hy = cy + h.ry * 0.55; hs = cs * 1.05;
-      } else if (ortada) { hx = h.cx; hy = h.cy + h.ry * 0.78; hs = h.temel * 1.3; }   // gelin-damadın önü, sahnenin ortası
+        hx = cift[orta.hedef].x + yan * 40 * cs; hy = cy + 20 * cs; hs = cs;
+      } else if (ortada) { hx = h.cx; hy = h.cy + h.ry * 0.3; hs = h.temel * 1.25; }   // iki halkanın arası, sahnenin ortası
       if (g.x == null) { g.x = hx + 60 * hs; g.y = hy; g.s = hs; }
       g.x = lerp(g.x, hx, 0.06); g.y = lerp(g.y, hy, 0.06); g.s = lerp(g.s, hs, 0.06);
       const s = g.s;
@@ -1281,15 +1511,16 @@
       const kutluyor = k && k.bitis > simdi();
       const x = g.x + sallan * 5 * s;
       const kalca = g.y - 46 * s + bob * s * (ortada ? 3.2 : kutluyor ? 2.4 : 1);
-      return { d, g, i, j, ortada, x, zemin: g.y, s, kalca, omuz: kalca - 44 * s, bas: i === 0, kutluyor, k, yasG: kirp(t - g.girisT, 0, 0.6) / 0.6 };
+      return { d, g, i, j, ortada, kanat, x, zemin: g.y, s, kalca, omuz: kalca - 44 * s, bas: i === 0, kutluyor, k, yasG: kirp(t - g.girisT, 0, 0.6) / 0.6 };
     });
     const halkaPoz = poz.filter((p) => !p.ortada).sort((a, b) => a.j - b.j);
+    for (const p of poz) sonPoz.set(p.d.id, p);
 
     // pasta kesme töreni (~10 sn)
     if (!pasta && pastaKuyruk.length && (!orta || anT - pastaKuyruk[0].t > 8)) pasta = { t0: anT, ...pastaKuyruk.shift(), kesti: false };
     if (pasta && anT - pasta.t0 > 10) pasta = null;
     if (pasta) {
-      const el = anT - pasta.t0, ps = cs * 1.0, taban0 = cy + h.ry * 0.8;
+      const el = anT - pasta.t0, ps = cs * 1.0, taban0 = cy + 44 * cs;
       const taban = el < 1.4 ? lerp(H + 60, taban0, 1 - Math.pow(1 - el / 1.4, 3)) : el > 8.6 ? lerp(taban0, H + 120, (el - 8.6) / 1.4) : taban0;
       if (!pasta.kesti && el >= 3.6) {
         pasta.kesti = true;
@@ -1330,14 +1561,36 @@
       else if (p.bas) spot(p.x, p.zemin, 34 * p.s, '255,205,110', 0.22 + 0.06 * Math.sin(t * 3));
       else if (p.kutluyor) spot(p.x, p.zemin, 26 * p.s, p.k.tip >= 2 ? '255,170,200' : '255,235,190', 0.12 + p.k.tip * 0.03);
     }
-    spot(h.cx, cy, 60 * cs, '255,245,230', 0.1);
+    spot(h.cx, cy, 70 * cs, '255,245,230', 0.12);
 
     const elY = (p) => p.omuz + 30 * p.s + sallan * 10 * p.s;
     const yon = (a, b) => (b.x >= a.x ? 1 : -1);
 
     const cizimler = poz.map((p) => ({ z: p.zemin, i: p.i, ciz: () => dansciCiz(p) }));
+    for (let k = ayrilanlar.length - 1; k >= 0; k--) {
+      const a = ayrilanlar[k], ge = t - a.t0;
+      if (ge > 1.6) { ayrilanlar.splice(k, 1); continue; }
+      const vp = { ...a.p, i: 99, j: -1, ortada: true, veda: true, bas: false, kutluyor: false, k: null, yasG: 1 - ge / 1.6 };
+      vp.x = a.p.x + (a.p.x < W / 2 ? -1 : 1) * ge * 60 * a.p.s;   // kenara doğru yürüyerek çıkar
+      cizimler.push({ z: vp.zemin, i: 98, ciz: () => dansciCiz(vp) });
+    }
+    // misafir masaları ve oturanlar (yürürken ayakta dans eder gibi görünür, varınca oturur)
+    const doluKoltuk = new Set([...oturanlar.values()]);
+    masalar.forEach((m) => {
+      const kahveler = oturanPoz.filter((o) => o.masa === m.no && o.vardi);
+      cizimler.push({ z: m.y, i: -6, ciz: () => misafirMasaCiz(m, t, kahveler) });
+      // öndeki boş sandalyeler
+      m.koltuk.forEach((k, ki) => {
+        if (k.k === 'on' && !doluKoltuk.has(m.no * 4 + ki)) cizimler.push({ z: k.y + 0.4, i: -8, ciz: () => sandalyeCiz(k.x, k.y, k.s, k.yon) });
+      });
+    });
+    oturanPoz.forEach((o) => cizimler.push({ z: o.zemin + (o.k === 'arka' ? -0.5 : 0.5), i: -7, ciz: () => {
+      if (o.vardi) oturanCiz(o, t);
+      else dansciCiz({ ...o, i: 99, j: -1, ortada: false, kalca: o.zemin - 46 * o.s, omuz: o.zemin - 90 * o.s, bas: false, kutluyor: false, k: null, yasG: 1, yuruyor: true });
+    } }));
     if (cizimler_pasta) cizimler.push({ z: cizimler_pasta.z, i: -3, ciz: cizimler_pasta.ciz });
-    if (taki.liste.some((i) => i.kisi === 'masa')) cizimler.push({ z: cift.masa.zemin, i: -2, ciz: () => masaCiz(cift.masa, t) });
+    cizimler.push({ z: cy - 1, i: -5, ciz: () => koltukCiz(h.cx, cy, cs) });
+    cizimler.push({ z: cift.masa.zemin, i: -2, ciz: () => masaCiz(cift.masa, t) });
     cizimler.push({ z: cy, i: -1, ciz: () => { ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ciftCiz(cift, t, ritim); ctx.restore(); } });
     cizimler.sort((a, b) => a.z - b.z || b.i - a.i).forEach((c) => c.ciz());
 
@@ -1384,13 +1637,16 @@
 
       ctx.strokeStyle = g.stil === 'abiye' ? TEN : g.renk;
       ctx.lineWidth = (g.stil === 'abiye' ? 5.5 : 7) * s;
-      const sol = p.ortada ? null : halkaPoz[p.j - 1], sag = p.ortada ? null : halkaPoz[p.j + 1];
+      const sol = p.ortada ? null : halkaPoz[p.j - 1], sagK = p.ortada ? null : halkaPoz[p.j + 1];
+      // arka boşluğun iki yakasındakiler el ele tutuşmaz (kol gelin-damadın arkasından geçmesin)
+      const solAyri = sol && sol.kanat !== p.kanat;
+      const sag = sagK && sagK.kanat === p.kanat ? sagK : null;
       const kol = (kk) => {
         const hx = (x + kk.x) / 2, hy = (elY(p) + elY(kk)) / 2;
         ctx.beginPath(); ctx.moveTo(x + yon(p, kk) * 12.5 * s, omuz + 3 * s); ctx.lineTo(hx, hy); ctx.stroke();
         return [hx, hy];
       };
-      if (p.ortada && orta && !orta.takildi && orta.items.length) {
+      if (p.ortada && !p.veda && orta && !orta.takildi && orta.items.length) {
         // takıyı elinde taşır, yanına varınca kolunu uzatıp kurdeleye iğneler
         const it = orta.items[0], hedefK = takiKonum(it);
         const dir = hedefK.x >= x ? 1 : -1, gecen = anT - orta.basla;
@@ -1411,6 +1667,10 @@
         ctx.beginPath(); ctx.moveTo(x + 12.5 * s, omuz + 3 * s); ctx.lineTo(hx, hy); ctx.stroke();
         ctx.fillStyle = TEN; ctx.beginPath(); ctx.arc(x - 26 * s, omuz - 34 * s - dalga, 4 * s, 0, Math.PI * 2); ctx.fill();
         mendil(hx, hy, s, t, g.mendilRenk);
+      } else if (solAyri) {
+        // boşluğun kenarı: bu el serbest, aşağıda
+        const taraf = -yon(p, sol);
+        ctx.beginPath(); ctx.moveTo(x - taraf * 12.5 * s, omuz + 3 * s); ctx.lineTo(x - taraf * 21 * s, omuz + 34 * s + sallan * 6 * s); ctx.stroke();
       } else if (sol) kol(sol);
       else {
         const taraf = sag ? -yon(p, sag) : 1;
@@ -1478,11 +1738,12 @@
       ctx.restore();
     }
 
-    if (dancers.length > MAX && n) {
+    const siradaBekleyen = sahnede.filter((d) => !oturanlar.has(d.id)).length - MAX;
+    if (siradaBekleyen > 0 && n) {
       ctx.font = `700 ${13 * h.temel}px Rubik, sans-serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = 'rgba(255,246,232,.9)';
-      ctx.fillText(`+${dancers.length - MAX} kişi daha sırada`, h.cx, h.cy + h.ry + 64 * h.temel);
+      ctx.fillText(`+${siradaBekleyen} kişi daha sırada`, h.cx, Math.min(H - 16 * h.temel, h.cy + h.ry + 52 * h.temel));
     }
 
     // uçan takılar: bağışçıdan gelin-damada
@@ -1799,6 +2060,7 @@
     setTimeout(() => bagis('Oğuz', 'Parmak Kalp', 5, 3), 3200);
 
     $('rastgele').onclick = rastgele;
+
     $('yorumKatil').onclick = () => {
       const bos = ISIMLER.filter((a) => !skor.has(a.toLocaleLowerCase('tr-TR')));
       const name = $('isim').value.trim() || bos[Math.floor(Math.random() * bos.length)] || ('Misafir' + Math.floor(Math.random() * 99));
