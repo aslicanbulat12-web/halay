@@ -50,8 +50,7 @@ function bagisEkle({ id, name, avatar, giftName, count, diamonds }) {
   s.avatar = avatar || s.avatar;
   s.diamonds += diamonds;
   skorlar.set(id, s);
-  takilar.push({ id, name: s.name, diamonds });
-  if (takilar.length > 500) takilar = takilar.slice(-500);
+    takilar.push({ id, name: s.name, diamonds, giftName });  if (takilar.length > 500) takilar = takilar.slice(-500);
   kaydet();
 
   const sira = halaySirasi();
