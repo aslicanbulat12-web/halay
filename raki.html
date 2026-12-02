@@ -184,6 +184,9 @@
   <button class="tk" type="button" data-elmas="30" data-hediye="Donut">💸 Klarnetçiye para · 30◆</button>
   <button class="tk" type="button" data-elmas="150" data-hediye="Aslan">🍾 Rakı şişesi · 150◆</button>
   <button class="tk" type="button" data-elmas="1000" data-hediye="Galaksi">🎉 Bütün mekâna · 1000◆</button>
+  <button class="tk" type="button" data-elmas="1" data-hediye="Rose">🌹 Gül → istek parça</button>
+  <button class="tk" type="button" data-elmas="10" data-hediye="Nazar Boncuğu">🧿 Nazar → dansözle dans</button>
+  <button class="tk" type="button" data-elmas="20" data-hediye="Baklava">Baklava → masaya çık</button>
   <input id="isim" type="text" placeholder="İsim" aria-label="Bağışçı ismi">
   <span class="bosluk"></span>
   <button id="otomatik" type="button" aria-pressed="true">⏸ Otomatiği durdur</button>
@@ -396,6 +399,15 @@
     { min: 100,  ad: 'sise',  fiil: 'rakı şişesi açtı 🍾',              sure: 90 },
     { min: 1000, ad: 'mekan', fiil: 'bütün mekâna rakı ısmarladı! 🍾',  sure: 120 },
   ];
+  // Özel hediyeler (adına göre): Gül → peçeteyle istek parça, Nazar boncuğu → dansözle dans, Baklava → masaya çıkıp oyna
+  function ozelBul(ad) {
+    const a = ' ' + ascii(ad).replace(/[^a-z]+/g, ' ') + ' ';
+    if (/ (rose|roses|gul|guller) /.test(a)) return 'gul';
+    if (/(nazar|boncu|evil eye|pomegranate| nar )/.test(a)) return 'nazar';
+    if (/baklava/.test(a)) return 'baklava';
+    return null;
+  }
+  const OZEL_FIIL = { gul: 'dansöze peçeteyle istek parça yazdı 🎵', nazar: 'dansöz kıyafetiyle dansözle oynuyor 💃', baklava: 'masaya çıktı, oynuyor! 🕺' };
   const seviyeBul = (e) => { let k = 0; SEVIYE.forEach((s, i) => { if (e >= s.min) k = i; }); return k; };
 
   // ---------- İsimden kız / erkek tahmini ----------
@@ -457,6 +469,10 @@
   let dansozDon = -10;             // dansözün son dönüş zamanı
   const dansKuyruk = [];           // dansözün gideceği masalar [{id, sure}]
   let dansAktif = null, dzPoz = null;
+  const dansEden = new Map();      // nazar boncuğu: id -> bitiş (dansözle oynar)
+  const masadaOynayan = new Map(); // baklava: id -> bitiş (masanın üstünde oynar)
+  const peceteler = [];            // uçan peçete {x0,y0,t0}
+  let peceteElde = 0;              // dansözün elinde peçete (bitiş zamanı)
   const siseler = [];              // açılış animasyonları {masa, t0}
 
   function gorselAl(d) {
@@ -558,6 +574,7 @@
   function olay(g, anim) {
     oturmaPlani();
     const sv = seviyeBul(g.diamonds), kb = koltukBilgi(g.id);
+    if (ozelBul(g.giftName)) return sv;   // özel hediyeler ayrıca işlenir
     if (!anim) {
       if (sv === 1) zurnaParasi++;
       if (sv === 2 && kb) masaSise.set(kb[0], (masaSise.get(kb[0]) || 0) + 1);
@@ -590,8 +607,12 @@
       const dsure = 6 + sv * 2;   // dansöz hediye atanın masasına gider
       if (dansAktif && dansAktif.id === msg.gift.id) dansAktif.bitis = Math.max(dansAktif.bitis, simdi() + dsure);
       else if (!dansKuyruk.some((k) => k.id === msg.gift.id)) { dansKuyruk.push({ id: msg.gift.id, sure: dsure }); if (dansKuyruk.length > 8) dansKuyruk.shift(); }
-      bildirim(msg.gift, SEVIYE[sv].fiil);
-      kutlamaBaslat(msg.gift, sv);
+      const oz = ozelBul(msg.gift.giftName), an0 = simdi();
+      if (oz === 'nazar') { dansEden.set(msg.gift.id, Math.max(dansEden.get(msg.gift.id) || 0, an0) + 120); afis(msg.gift.name, '🧿 Dansözle oynuyor!'); }
+      if (oz === 'baklava') { masadaOynayan.set(msg.gift.id, Math.max(masadaOynayan.get(msg.gift.id) || 0, an0) + 120); afis(msg.gift.name, '🕺 Masaya çıktı!'); }
+      if (oz === 'gul') { const k = dansKuyruk.find((q) => q.id === msg.gift.id); if (k) { k.pecete = true; dansKuyruk.splice(dansKuyruk.indexOf(k), 1); if (dansAktif) { dansKuyruk.unshift({ id: dansAktif.id, sure: Math.max(2, dansAktif.bitis - simdi() - 1.8), pecete: dansAktif.pecete && !dansAktif.verdi }); dansAktif = null; } dansKuyruk.unshift(k); } else if (dansAktif && dansAktif.id === msg.gift.id) dansAktif.pecete = true; }
+      bildirim(msg.gift, oz ? OZEL_FIIL[oz] : SEVIYE[sv].fiil);
+      kutlamaBaslat(msg.gift, sv, oz ? OZEL_FIIL[oz] : null, oz === 'nazar' || oz === 'baklava' ? 120 : null);
       konfetiPatlat(10 + sv * 18);
       zil(sv);
     }
@@ -620,10 +641,10 @@
     const a = $('afis'); $('afisUst').textContent = ust; $('afisIsim').textContent = isim;
     a.classList.remove('goster'); void a.offsetWidth; a.classList.add('goster');
   }
-  function kutlamaBaslat(g, sv) {
-    const bitis = simdi() + SEVIYE[sv].sure, k = kutlamalar.get(g.id);
-    if (k && k.bitis > simdi()) { k.bitis = Math.max(k.bitis, bitis); if (sv >= k.tip) { k.tip = sv; k.sure = k.bitis - simdi(); } }
-    else kutlamalar.set(g.id, { id: g.id, name: g.name, tip: sv, bitis, sure: SEVIYE[sv].sure });
+  function kutlamaBaslat(g, sv, fiil, sure) {
+    const sr = sure || SEVIYE[sv].sure, bitis = simdi() + sr, k = kutlamalar.get(g.id);
+    if (k && k.bitis > simdi()) { k.bitis = Math.max(k.bitis, bitis); if (sv >= k.tip || fiil) { k.tip = sv; k.sure = k.bitis - simdi(); k.fiil = fiil; } }
+    else kutlamalar.set(g.id, { id: g.id, name: g.name, tip: sv, bitis, sure: sr, fiil });
     seritCiz();
   }
   function seritCiz() {
@@ -632,7 +653,7 @@
     const liste = [...kutlamalar.values()].sort((a, b) => b.tip - a.tip || b.bitis - a.bitis).slice(0, 2);
     $('kutlama').innerHTML = liste.map((k) => {
       const kalan = Math.max(0, k.bitis - t);
-      return `<div class="kutla t${k.tip + 1}"><span class="ad">🎉 ${esc(k.name)}</span><span class="ne">${SEVIYE[k.tip].fiil}</span>` +
+      return `<div class="kutla t${k.tip + 1}"><span class="ad">🎉 ${esc(k.name)}</span><span class="ne">${k.fiil || SEVIYE[k.tip].fiil}</span>` +
         `<span class="sure">${sureYaz(kalan)}</span><i style="width:${(kalan / k.sure) * 100}%"></i></div>`;
     }).join('');
   }
@@ -1137,7 +1158,7 @@
   }
 
   // ---------- Dansöz ----------
-  function dansoz(x, zemin, s, t, ritim, hiz = 0) {
+  function dansoz(x, zemin, s, t, ritim, hiz = 0, kisi = null) {
     const faz8 = t * BPM / 60 * 2;
     const shimmy = Math.sin(t * 38) * 1.8 * s;                       // hızlı kalça titremesi
     const daire = Math.sin(faz8 * Math.PI / 4.5) * 6 * s;            // kalça daireleri (9/8'e göre)
@@ -1156,7 +1177,7 @@
     // uzun, savrulan etek
     const savrul = daire * 1.4 + shimmy * 2;
     const eg = ctx.createLinearGradient(0, kalca, 0, zemin);
-    eg.addColorStop(0, 'rgba(200,20,80,.95)'); eg.addColorStop(1, 'rgba(120,10,90,.85)');
+    eg.addColorStop(0, kisi ? kisi.g.renk : 'rgba(200,20,80,.95)'); eg.addColorStop(1, kisi ? koyu(kisi.g.renk, 0.55) : 'rgba(120,10,90,.85)');
     ctx.fillStyle = eg;
     ctx.beginPath(); ctx.moveTo(kx - 13 * s, kalca);
     ctx.quadraticCurveTo(kx - 24 * s + savrul * 0.4, (kalca + zemin) / 2, x - 30 * s + savrul, zemin);
@@ -1190,6 +1211,14 @@
       ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 1.4 * s; ctx.beginPath(); ctx.ellipse(el.x, el.y, 3 * s, 1.2 * s, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.strokeStyle = TEN; ctx.lineWidth = 4.5 * s;
     }
+    if (kisi) {   // misafir: kendi profil fotoğrafı + isim
+      ctx.fillStyle = TEN; ctx.fillRect(x - 3 * s, omuz - 6 * s, 6 * s, 7 * s);
+      kafa(x, ky, kr * 1.1, kisi.d, kisi.g, false);
+      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 1.6 * s; ctx.beginPath(); ctx.arc(x, ky + 1 * s, kr * 1.08, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+      ctx.restore();
+      isim(kisi.d, x, ky - kr * 1.2 - 2 * s, s * 1.1, '#ffd970');
+      return;
+    }
     // kafa: yüz, makyaj, alında pullu bant
     ctx.fillStyle = TEN; ctx.fillRect(x - 3 * s, omuz - 6 * s, 6 * s, 7 * s);
     ctx.beginPath(); ctx.arc(x, ky, kr, 0, Math.PI * 2); ctx.fill();
@@ -1202,6 +1231,13 @@
     ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 1.6 * s; ctx.beginPath(); ctx.arc(x, ky + 1 * s, kr * 0.98, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
     ctx.fillStyle = '#21e6ff'; ctx.beginPath(); ctx.arc(x, ky - kr * 0.78, 1.6 * s, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+    if (simdi() < peceteElde) {   // elinde istek peçetesi
+      ctx.save(); ctx.translate(x + 22 * s, omuz - 34 * s); ctx.rotate(-0.3 + Math.sin(t * 4) * 0.2);
+      ctx.fillStyle = '#fffdf6'; ctx.fillRect(-7 * s, -9 * s, 14 * s, 14 * s);
+      ctx.strokeStyle = '#2f62b8'; ctx.lineWidth = 0.8 * s; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(-5 * s, -5 * s + i * 4 * s); ctx.lineTo(4 * s, -5 * s + i * 4 * s); ctx.stroke(); }
+      ctx.fillStyle = '#d7263d'; ctx.font = `900 ${6 * s}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('♪', 3 * s, 3 * s);
+      ctx.restore();
+    }
   }
 
   // Klarnetçinin alnına / yeleğine yapıştırılmış paralar
@@ -1277,7 +1313,8 @@
     for (const d of sira) {
       const kb = koltukBilgi(d.id);
       if (!kb) { kapida++; continue; }
-      if (yuruyen && yuruyen.id === d.id) continue;   // zurnacıya gitti
+      if (yuruyen && yuruyen.id === d.id) continue;   // klarnetçiye gitti
+      if ((dansEden.get(d.id) || 0) > an || (masadaOynayan.get(d.id) || 0) > an) continue;   // dansözle ya da masada oynuyor
       const m = ML[kb[0]], k = m.koltuk[kb[1]], g = gorselAl(d);
       // yer değiştirince (VIP'e çıkınca/düşünce) yürüyerek yeni koltuğuna gider
       if (g.x == null) { g.x = k.x; g.y = k.y; g.s = k.s; }
@@ -1296,7 +1333,7 @@
     // dansöz: pistinde oynar; hediye gelince o kişinin masasına gidip orada oynar
     const merkez = { x: W / 2, y: H * 0.9, s: T * 1.45 };
     if (dansAktif && an > dansAktif.bitis) dansAktif = null;
-    if (!dansAktif && dansKuyruk.length) { const k = dansKuyruk.shift(); dansAktif = { id: k.id, bitis: an + k.sure + 1.8 }; }
+    if (!dansAktif && dansKuyruk.length) { const k = dansKuyruk.shift(); dansAktif = { id: k.id, bitis: an + k.sure + 1.8 + (k.pecete ? 2 : 0), pecete: k.pecete, verdi: false }; }
     let dzHedef = merkez;
     if (dansAktif) {
       const kb = koltukBilgi(dansAktif.id), m = kb && ML[kb[0]];
@@ -1311,6 +1348,46 @@
     const dz = { ...dzPoz };
     spot(dz.x, dz.y, 46 * dz.s, '255,80,170', 0.26 + 0.06 * Math.sin(t * 3));
     cizimler.push({ z: dz.y + 0.2, ciz: () => dansoz(dz.x, dz.y, dz.s, t, ritim, dz.x - dzOnce) });
+    // gül: dansöz masaya varınca peçete ona uçar, istek parça başlar
+    if (dansAktif && dansAktif.pecete && !dansAktif.verdi && Math.hypot(dz.x - dzHedef.x, dz.y - dzHedef.y) < 12 * T) {
+      dansAktif.verdi = true;
+      const kb = koltukBilgi(dansAktif.id), m = kb && ML[kb[0]], k = m && m.koltuk[kb[1]];
+      const kim = kisiler.find((x) => x.id === dansAktif.id);
+      if (k) peceteler.push({ x0: k.x, y0: k.y - 70 * k.s, t0: an, isim: kim ? kim.name : '' });
+    }
+    for (let i = peceteler.length - 1; i >= 0; i--) {
+      const pc = peceteler[i], u = (an - pc.t0) / 0.9;
+      if (u >= 1) { peceteler.splice(i, 1); peceteElde = an + 8; istekCal(pc.isim); afis(pc.isim + ' için', '🎵 İstek parça!'); zil(2); konfetiPatlat(40); continue; }
+      const px = lerp(pc.x0, dz.x + 22 * dz.s, u), py = lerp(pc.y0, dz.y - 120 * dz.s, u) - Math.sin(Math.PI * u) * 40 * T;
+      cizimler.push({ z: 1e9, ciz: () => { ctx.save(); ctx.translate(px, py); ctx.rotate(u * 6); ctx.fillStyle = '#fffdf6'; ctx.fillRect(-7 * T, -7 * T, 14 * T, 14 * T); ctx.restore(); } });
+    }
+    // nazar boncuğu atanlar: dansöz kıyafetiyle dansözün iki yanında oynar
+    let sira2 = 0;
+    for (const [id, bit] of dansEden) {
+      if (bit <= an) { dansEden.delete(id); continue; }
+      const d = kisiler.find((x) => x.id === id); if (!d) continue;
+      const g = gorselAl(d), yan = sira2 % 2 ? 1 : -1, kat = Math.floor(sira2 / 2) + 1; sira2++;
+      const hx = kirp(dz.x + yan * kat * 62 * dz.s, W * 0.04, W * 0.96), hy = dz.y + (kat - 1) * 6 * dz.s, hs = dz.s * 0.92;
+      if (g.dx == null) { const kb = koltukBilgi(id), m = kb && ML[kb[0]], kk = m && m.koltuk[kb[1]]; g.dx = kk ? kk.x : hx; g.dy = kk ? kk.y : hy; }
+      g.dx = lerp(g.dx, hx, 0.05); g.dy = lerp(g.dy, hy, 0.05);
+      const x2 = g.dx, y2 = g.dy;
+      cizimler.push({ z: y2 + 0.1, ciz: () => dansoz(x2, y2, hs, t + sira2 * 0.3, ritim, 0, { d, g }) });
+    }
+    for (const g of gorsel.values()) if (g.dx != null && ![...dansEden.keys()].some((id) => gorsel.get(id) === g)) g.dx = null;
+    // baklava atanlar: masalarının üstüne çıkıp oynar
+    for (const [id, bit] of masadaOynayan) {
+      if (bit <= an) { masadaOynayan.delete(id); continue; }
+      const d = kisiler.find((x) => x.id === id), kb = d && koltukBilgi(id), m = kb && ML[kb[0]];
+      if (!m) continue;
+      const g = gorselAl(d), sal = Math.sin(t * 5 + g.ph) * 6 * m.s, zipla = Math.abs(Math.sin(t * 7)) * 4 * m.s;
+      const x3 = m.x + sal, y3 = m.y - 30 * m.s - zipla, s3 = m.s * 1.02;
+      cizimler.push({ z: m.y + 0.6, ciz: () => {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const sg = ctx.createRadialGradient(x3, y3 - 60 * s3, 0, x3, y3 - 60 * s3, 90 * s3); sg.addColorStop(0, 'rgba(255,200,90,.35)'); sg.addColorStop(1, 'rgba(255,200,90,0)');
+        ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(x3, y3 - 60 * s3, 90 * s3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        ayakta(d, g, x3, y3, s3, t, { x: x3 + 18 * s3 + Math.sin(t * 8) * 6 * s3, y: y3 - 112 * s3, para: false });
+      } });
+    }
 
     // yürüyen (zurnacıya para)
     if (yuruyen) {
@@ -1420,11 +1497,28 @@
   const DOLGU = ['D', 'k', 't', 'k', 'D', 'k', 't', 'k', 't'];
   const HICAZ = [74, 75, 78, 79, 81, 82, 84, 86, 87, 90];
   const ust = (m) => HICAZ.find((x) => x > m) || m + 2;
+  const PARCA1 = { ezgi: EZGI, desen: DARBUKA, dolgu: DOLGU, olcu: 9, yarim: 4, ust };
+  // İstek parçası: 8/8 çiftetelli, Kürdi (La): 69 La, 70 Si♭, 72 Do, 74 Re, 76 Mi, 77 Fa, 79 Sol, 81 La, 82 Si♭, 84 Do
+  const KURDI = [69, 70, 72, 74, 76, 77, 79, 81, 82, 84, 86];
+  const PARCA2 = {
+    ezgi: [
+      [81, 2], [79, 1], [77, 1], [76, 2], [74, 2],
+      [76, 1], [77, 1], [79, 2], [77, 2], [76, 2],
+      [74, 2], [72, 1], [70, 1], [72, 2], [74, 2],
+      [70, 1], [72, 1], [74, 2], [69, 4],
+      [81, 1], [82, 1], [84, 2], [82, 2], [81, 2],
+      [79, 1], [81, 1], [82, 2], [81, 2], [79, 2],
+      [77, 2], [76, 1], [74, 1], [76, 2], [77, 2],
+      [76, 2], [74, 2], [70, 1], [72, 1], [69, 2],
+    ],
+    desen: ['D', '', 't', 'D', '', 't', 't', 'k'], dolgu: ['D', 'k', 't', 'D', 'k', 't', 't', 'k'], olcu: 8, yarim: 3,
+    ust: (m) => KURDI.find((x) => x > m) || m + 2,
+  };
 
   // Klarnet + darbuka + kanun: verilen ses ortamında t0'dan itibaren bütün ezgiyi bir kez çalar
-  function ezgiCal(a, cikis, t0) {
+  function ezgiCal(a, cikis, t0, P = PARCA1) {
     const sek = 60 / BPM / 2;
-    const toplam = EZGI.reduce((t, [, u]) => t + u, 0);
+    const toplam = P.ezgi.reduce((t, [, u]) => t + u, 0);
     const bitis = t0 + toplam * sek;
     const gurultu = a.createBuffer(1, a.sampleRate, a.sampleRate);
     const v = gurultu.getChannelData(0); for (let i = 0; i < v.length; i++) v[i] = Math.random() * 2 - 1;
@@ -1466,24 +1560,24 @@
         o.connect(og); og.connect(cikis); o.start(tt); o.stop(Math.min(bitis, tt + 0.1));
       }
     };
-    let t = t0, adim = 0, onceki = nota(EZGI[0][0]);
-    for (const [m, u] of EZGI) {
+    let t = t0, adim = 0, onceki = nota(P.ezgi[0][0]);
+    for (const [m, u] of P.ezgi) {
       const f = nota(m), sure = u * sek;
       for (const o of [o1, o2]) {
         o.frequency.setValueAtTime(onceki, t);
         if (u >= 3) {   // klarnet süslemesi: üst sese çarpıp iner
-          o.frequency.linearRampToValueAtTime(nota(ust(m)), t + 0.03); o.frequency.setValueAtTime(nota(ust(m)), t + 0.08); o.frequency.linearRampToValueAtTime(f, t + 0.12);
+          o.frequency.linearRampToValueAtTime(nota(P.ust(m)), t + 0.03); o.frequency.setValueAtTime(nota(P.ust(m)), t + 0.08); o.frequency.linearRampToValueAtTime(f, t + 0.12);
         } else o.frequency.linearRampToValueAtTime(f, t + 0.03);
       }
       kg.gain.setValueAtTime(0.05, t); kg.gain.linearRampToValueAtTime(0.16, t + 0.025);
       kg.gain.setValueAtTime(0.15, t + sure - 0.03); kg.gain.linearRampToValueAtTime(0.07, t + sure);
       onceki = f;
       for (let k = 0; k < u; k++, adim++) {
-        const tt = t + k * sek, olcu = Math.floor(adim / 9), yer = adim % 9;
-        const desen = (olcu % 4 === 3) ? DOLGU : DARBUKA;
+        const tt = t + k * sek, olcu = Math.floor(adim / P.olcu), yer = adim % P.olcu;
+        const desen = (olcu % 4 === 3) ? P.dolgu : P.desen;
         if (desen[yer]) darbuka(desen[yer], tt, yer === 0 ? 1.15 : 1);
-        if (yer === 0 || yer === 4) kanun(nota(m - 12), tt + 0.01);
-        if (yer === 2 || yer === 6) kanun(nota(m - 5), tt + 0.01, 0.06);
+        if (yer === 0 || yer === P.yarim) kanun(nota(m - 12), tt + 0.01);
+        if (yer === 2 || yer === P.yarim + 2) kanun(nota(m - 5), tt + 0.01, 0.06);
       }
       t += sure;
     }
@@ -1492,13 +1586,13 @@
 
   // Ezgiyi bir kez kayda alır (yaklaşık 33 sn) ve döngüde çalan bir ses dosyasına çevirir.
   // Böylece müzik hiç durmaz: başka uygulamaya geçsen de çalmaya devam eder.
-  async function muzikDosyasi() {
+  async function muzikDosyasi(P = PARCA1) {
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const sr = 44100;
-    const sure = EZGI.reduce((t, [, u]) => t + u, 0) * (60 / BPM / 2);
+    const sure = P.ezgi.reduce((t, [, u]) => t + u, 0) * (60 / BPM / 2);
     const a = new OAC(1, Math.ceil(sure * sr), sr);
     const g = a.createGain(); g.gain.value = 0.7; g.connect(a.destination);
-    ezgiCal(a, g, 0);
+    ezgiCal(a, g, 0, P);
     const buf = await new Promise((ok) => { a.oncomplete = (e) => ok(e.renderedBuffer); const p = a.startRendering(); if (p && p.then) p.then(ok); });
     const veri = buf.getChannelData(0), n = veri.length;
     let tepe = 0; for (let i = 0; i < n; i++) tepe = Math.max(tepe, Math.abs(veri[i]));
@@ -1569,7 +1663,16 @@
     return null;
   }
 
-  let calar = null;
+  let calar = null, istekCalar = null, istekModu = false, istekBitis = 0, istekSahibi = '';
+  // Gül atanın istek parçası: 1 dakika çalar, sonra ana havaya döner
+  function istekCal(isim, sure = 60) {
+    istekSahibi = isim; istekBitis = simdi() + sure;
+    if (!istekCalar || !calar || calar.paused) return;   // müzik kapalıysa sadece yazı görünür
+    istekModu = true;
+    calar.pause(); istekCalar.currentTime = 0; istekCalar.play().catch(() => {});
+    clearTimeout(istekCal.zaman);
+    istekCal.zaman = setTimeout(() => { istekCalar.pause(); istekModu = false; calar.play().catch(() => {}); }, sure * 1000);
+  }
   async function muzikHazirla() {
     if (!MUZIK) return;
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* eski tarayıcı */ }
@@ -1587,7 +1690,8 @@
       calar.loop = true;
       calar.setAttribute('playsinline', '');
       // bir şey müziği durdurursa (arama, bildirim sesi…) tekrar başlat
-      calar.addEventListener('pause', () => setTimeout(() => { if (calar.paused) cal().catch(() => { btn.hidden = false; }); }, 800));
+      calar.addEventListener('pause', () => setTimeout(() => { if (calar.paused && !istekModu) cal().catch(() => { btn.hidden = false; }); }, 800));
+      muzikDosyasi(PARCA2).then((u) => { istekCalar = new Audio(u); istekCalar.loop = true; istekCalar.setAttribute('playsinline', ''); }).catch(() => {});
       if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Pavyon havası', artist: 'Rakı Masası' });
     } catch { return; }
     cal().catch(() => { btn.hidden = false; });
