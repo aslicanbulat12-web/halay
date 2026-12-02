@@ -473,6 +473,15 @@
   const masadaOynayan = new Map(); // baklava: id -> bitiş (masanın üstünde oynar)
   const peceteler = [];            // uçan peçete {x0,y0,t0}
   let peceteElde = 0;              // dansözün elinde peçete (bitiş zamanı)
+  let peceteBekleyen = null;       // gül atan: peçeteyi elinde tutup dansözü bekler
+  function peceteCiz(x, y, b, aci = 0) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(aci);
+    ctx.shadowColor = 'rgba(255,240,200,.9)'; ctx.shadowBlur = 10 * b;
+    ctx.fillStyle = '#fffdf6'; ctx.fillRect(-9 * b, -11 * b, 18 * b, 18 * b); ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#2f62b8'; ctx.lineWidth = 0.9 * b; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(-6 * b, -6 * b + i * 4.5 * b); ctx.lineTo(6 * b, -6 * b + i * 4.5 * b); ctx.stroke(); }
+    ctx.fillStyle = '#d7263d'; ctx.font = `900 ${8 * b}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('♪', 4 * b, 4 * b);
+    ctx.restore();
+  }
   const siseler = [];              // açılış animasyonları {masa, t0}
 
   function gorselAl(d) {
@@ -1009,6 +1018,8 @@
     let kaldir = 0;
     if (kd && an >= kd.bas && an <= kd.bit) { const u = (an - kd.bas) / (kd.bit - kd.bas); kaldir = Math.min(1, u * 5, (1 - u) * 5); }
     else kaldir = Math.max(0, Math.sin(t * 0.7 + g.ph * 3)) ** 12 * 0.6;   // arada bir yudum
+    const peceteli = peceteBekleyen === d.id;
+    if (peceteli) kaldir = 1;
     const kolRenk = (g.ust === 'askili' || g.ust === 'tisort') ? TEN : g.renk;
     ctx.strokeStyle = kolRenk; ctx.lineWidth = 5.5 * s;
     const tutX = x + yon * 12 * s, tutY = masaUst;
@@ -1019,7 +1030,8 @@
     kafa(x, ky, kr, d, g, p.bir);
     if (g.cins === 'k') kupe(x, ky, kr, s);
     if (p.bir) tac(x, ky - kr * 0.85, 22 * s);
-    ctx.save(); ctx.translate(hx, hy + 3 * s); ctx.rotate(-yon * kaldir * 0.25); raki(0, 0, s * 0.95, 0.75 - kaldir * 0.2); ctx.restore();
+    if (peceteli) peceteCiz(hx, hy - 8 * s, s * 1.1, Math.sin(t * 6) * 0.25);
+    else { ctx.save(); ctx.translate(hx, hy + 3 * s); ctx.rotate(-yon * kaldir * 0.25); raki(0, 0, s * 0.95, 0.75 - kaldir * 0.2); ctx.restore(); }
     ctx.fillStyle = TEN; ctx.beginPath(); ctx.arc(hx, hy, 3 * s, 0, Math.PI * 2); ctx.fill();
     if (kd && kd.serefe && an >= kd.bas && an <= kd.bit) balon(x, ky - kr - 6 * s, s, 'Şerefe! 🥂');
     else isim(d, x, ky - kr - 2 * s, s);
@@ -1231,13 +1243,7 @@
     ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 1.6 * s; ctx.beginPath(); ctx.arc(x, ky + 1 * s, kr * 0.98, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
     ctx.fillStyle = '#21e6ff'; ctx.beginPath(); ctx.arc(x, ky - kr * 0.78, 1.6 * s, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
-    if (simdi() < peceteElde) {   // elinde istek peçetesi
-      ctx.save(); ctx.translate(x + 22 * s, omuz - 34 * s); ctx.rotate(-0.3 + Math.sin(t * 4) * 0.2);
-      ctx.fillStyle = '#fffdf6'; ctx.fillRect(-7 * s, -9 * s, 14 * s, 14 * s);
-      ctx.strokeStyle = '#2f62b8'; ctx.lineWidth = 0.8 * s; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(-5 * s, -5 * s + i * 4 * s); ctx.lineTo(4 * s, -5 * s + i * 4 * s); ctx.stroke(); }
-      ctx.fillStyle = '#d7263d'; ctx.font = `900 ${6 * s}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText('♪', 3 * s, 3 * s);
-      ctx.restore();
-    }
+    if (simdi() < peceteElde) peceteCiz(x + 22 * s, omuz - 40 * s, s * 0.95, -0.3 + Math.sin(t * 4) * 0.2);   // elinde istek peçetesi
   }
 
   // Klarnetçinin alnına / yeleğine yapıştırılmış paralar
@@ -1349,17 +1355,19 @@
     spot(dz.x, dz.y, 46 * dz.s, '255,80,170', 0.26 + 0.06 * Math.sin(t * 3));
     cizimler.push({ z: dz.y + 0.2, ciz: () => dansoz(dz.x, dz.y, dz.s, t, ritim, dz.x - dzOnce) });
     // gül: dansöz masaya varınca peçete ona uçar, istek parça başlar
+    peceteBekleyen = dansAktif && dansAktif.pecete && !dansAktif.verdi ? dansAktif.id : null;
     if (dansAktif && dansAktif.pecete && !dansAktif.verdi && Math.hypot(dz.x - dzHedef.x, dz.y - dzHedef.y) < 12 * T) {
-      dansAktif.verdi = true;
+      dansAktif.verdi = true; peceteBekleyen = null;
       const kb = koltukBilgi(dansAktif.id), m = kb && ML[kb[0]], k = m && m.koltuk[kb[1]];
       const kim = kisiler.find((x) => x.id === dansAktif.id);
-      if (k) peceteler.push({ x0: k.x, y0: k.y - 70 * k.s, t0: an, isim: kim ? kim.name : '' });
+      if (k) peceteler.push({ x0: k.x + k.yon * 16 * k.s, y0: k.y - 90 * k.s, t0: an, isim: kim ? kim.name : '' });
     }
     for (let i = peceteler.length - 1; i >= 0; i--) {
       const pc = peceteler[i], u = (an - pc.t0) / 0.9;
-      if (u >= 1) { peceteler.splice(i, 1); peceteElde = an + 8; istekCal(pc.isim); afis(pc.isim + ' için', '🎵 İstek parça!'); zil(2); konfetiPatlat(40); continue; }
-      const px = lerp(pc.x0, dz.x + 22 * dz.s, u), py = lerp(pc.y0, dz.y - 120 * dz.s, u) - Math.sin(Math.PI * u) * 40 * T;
-      cizimler.push({ z: 1e9, ciz: () => { ctx.save(); ctx.translate(px, py); ctx.rotate(u * 6); ctx.fillStyle = '#fffdf6'; ctx.fillRect(-7 * T, -7 * T, 14 * T, 14 * T); ctx.restore(); } });
+      if (u >= 1) { peceteler.splice(i, 1); peceteElde = an + 10; dansozDon = an; istekCal(pc.isim); afis(pc.isim + ' için', '🎵 İstek parça!'); zil(2); konfetiPatlat(40); continue; }
+      // dansöz peçeteyi elinden alır (kısa mesafe, el ele geçer)
+      const px = lerp(pc.x0, dz.x + 22 * dz.s, u), py = lerp(pc.y0, dz.y - 125 * dz.s, u) - Math.sin(Math.PI * u) * 14 * T;
+      cizimler.push({ z: 1e9, ciz: () => peceteCiz(px, py, T * 1.5, Math.sin(u * 3) * 0.3) });
     }
     // nazar boncuğu atanlar: dansöz kıyafetiyle dansözün iki yanında oynar
     let sira2 = 0;
@@ -1432,6 +1440,8 @@
       }
     }
 
+    ctx.save(); ctx.globalAlpha = 0.35; ctx.font = `500 ${10 * T}px Rubik, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#fff'; ctx.fillText('pavyon v3', 8 * T, H - 6 * T); ctx.restore();
     if (kapida > 0) {
       ctx.font = `700 ${14 * T}px Rubik, sans-serif`; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
       ctx.fillStyle = 'rgba(255,246,232,.9)'; ctx.fillText(`🚪 +${kapida} kişi kapıda bekliyor`, W - 14 * T, H - 8 * T);
