@@ -455,6 +455,8 @@
   const paraKuyruk = [];           // zurnacıya gidecekler
   let yuruyen = null;              // {id, t0, item}
   let dansozDon = -10;             // dansözün son dönüş zamanı
+  const dansKuyruk = [];           // dansözün gideceği masalar [{id, sure}]
+  let dansAktif = null, dzPoz = null;
   const siseler = [];              // açılış animasyonları {masa, t0}
 
   function gorselAl(d) {
@@ -585,6 +587,9 @@
       koltukAta(msg.gift.id);
       dansozDon = simdi();
       const sv = olay(msg.gift, true);
+      const dsure = 6 + sv * 2;   // dansöz hediye atanın masasına gider
+      if (dansAktif && dansAktif.id === msg.gift.id) dansAktif.bitis = Math.max(dansAktif.bitis, simdi() + dsure);
+      else if (!dansKuyruk.some((k) => k.id === msg.gift.id)) { dansKuyruk.push({ id: msg.gift.id, sure: dsure }); if (dansKuyruk.length > 8) dansKuyruk.shift(); }
       bildirim(msg.gift, SEVIYE[sv].fiil);
       kutlamaBaslat(msg.gift, sv);
       konfetiPatlat(10 + sv * 18);
@@ -1132,13 +1137,13 @@
   }
 
   // ---------- Dansöz ----------
-  function dansoz(x, zemin, s, t, ritim) {
+  function dansoz(x, zemin, s, t, ritim, hiz = 0) {
     const faz8 = t * BPM / 60 * 2;
     const shimmy = Math.sin(t * 38) * 1.8 * s;                       // hızlı kalça titremesi
     const daire = Math.sin(faz8 * Math.PI / 4.5) * 6 * s;            // kalça daireleri (9/8'e göre)
     const yukari = Math.cos(faz8 * Math.PI / 4.5) * 2 * s;
     const donus = kirp((simdi() - dansozDon) / 1.4, 0, 1);
-    const yon = donus < 1 ? Math.cos(donus * Math.PI * 2) : 1;      // hediye gelince bir tur döner
+    const yon = donus < 1 ? Math.cos(donus * Math.PI * 2) : (Math.abs(hiz) > 0.6 ? (hiz > 0 ? 0.85 : -0.85) : 1);
     const kalca = zemin - 50 * s + yukari, bel = kalca - 10 * s, omuz = bel - 34 * s, kr = 13 * s, ky = omuz - kr - 4 * s;
     const kx = x + daire + shimmy;
     ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1288,10 +1293,24 @@
       if (o.yolda) cizimler.push({ z: o.g.y + 0.3, ciz: () => ayakta(o.d, o.g, o.g.x, o.g.y, o.g.s, t, null) });
       else cizimler.push({ z: o.yer === 'arka' ? o.zemin - 0.1 : o.zemin + 0.5, ciz: () => oturan(o, t) });
     }
-    // ortada dansöz
-    const dzs = T * 1.45, dzy = H * 0.9;
-    spot(W / 2, dzy, 46 * dzs, '255,80,170', 0.26 + 0.06 * Math.sin(t * 3));
-    cizimler.push({ z: dzy, ciz: () => dansoz(W / 2, dzy, dzs, t, ritim) });
+    // dansöz: pistinde oynar; hediye gelince o kişinin masasına gidip orada oynar
+    const merkez = { x: W / 2, y: H * 0.9, s: T * 1.45 };
+    if (dansAktif && an > dansAktif.bitis) dansAktif = null;
+    if (!dansAktif && dansKuyruk.length) { const k = dansKuyruk.shift(); dansAktif = { id: k.id, bitis: an + k.sure + 1.8 }; }
+    let dzHedef = merkez;
+    if (dansAktif) {
+      const kb = koltukBilgi(dansAktif.id), m = kb && ML[kb[0]];
+      if (m) {
+        const yon = m.x < W / 2 ? 1 : -1;
+        dzHedef = { x: kirp(m.x + yon * (m.vip ? 104 : 90) * m.s, W * 0.05, W * 0.95), y: m.y + 6 * m.s, s: T * 1.45 * (m.s / 1.55) * 1.05 };
+      } else dansAktif = null;
+    }
+    if (!dzPoz) dzPoz = { ...merkez };
+    const dzOnce = dzPoz.x;
+    dzPoz.x = lerp(dzPoz.x, dzHedef.x, 0.035); dzPoz.y = lerp(dzPoz.y, dzHedef.y, 0.035); dzPoz.s = lerp(dzPoz.s, dzHedef.s, 0.035);
+    const dz = { ...dzPoz };
+    spot(dz.x, dz.y, 46 * dz.s, '255,80,170', 0.26 + 0.06 * Math.sin(t * 3));
+    cizimler.push({ z: dz.y + 0.2, ciz: () => dansoz(dz.x, dz.y, dz.s, t, ritim, dz.x - dzOnce) });
 
     // yürüyen (zurnacıya para)
     if (yuruyen) {
